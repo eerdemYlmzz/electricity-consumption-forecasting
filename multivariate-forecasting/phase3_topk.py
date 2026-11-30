@@ -8,12 +8,10 @@ Phase 1 config) so this phase isolates the effect of feature selection
 alone -- not confounded with an architecture or window-length change.
 
 Same protocol as Phase 1: chronological split, no validation set, fixed
-30-epoch budget, StandardScaler fit on train only (refit here since the
-feature set is smaller -- fitting on all 15 columns and then slicing
-would leak the dropped columns' distribution into the scaler's fitted
-mean/std of the kept ones only if columns interacted, which they don't
-for a per-column StandardScaler, but refitting per-subset is the
-correct, unambiguous version of "fit only on train").
+30-epoch budget, StandardScaler fit on train only. The scalers are fit
+once on all columns (build_full_inputs) and each subset takes its k
+columns of the scaled arrays. StandardScaler is per-column, so this is
+numerically identical to refitting a scaler on each subset.
 
 The all-features (k=15) BiGRU@72h result is pulled from the existing
 Phase 1 run (results/phase1_baseline_results.csv) rather than retrained

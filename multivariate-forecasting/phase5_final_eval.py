@@ -3,8 +3,10 @@ Phase 5 - final evaluation. Retrains the Phase 4 winner (BiGRU, Phase 3's
 k=4 feature set, Phase 4's HPO'd hyperparameters) on the FULL original
 train partition (not the 85% HPO-only subset used to score trials) for
 the full 30-epoch budget matching Phase 1/3's protocol, then evaluates
-ONCE on the untouched, locked test set -- this is the study's headline
-number, per the advisor's Phase 5 spec.
+ONCE on the test set -- this is the study's headline number, per the
+advisor's Phase 5 spec. No HPO decision saw the test set, but Phase 1
+(BiGRU@72h) and Phase 3 (k=4) selected on test RMSE, so this number is
+optimistically biased rather than a fully independent held-out estimate.
 
 Winning hyperparameters are hardcoded from the Phase 4 run's best-overall
 row (results/phase4_hpo_results.csv, Optuna trial 18): hidden_size=256,

@@ -11,16 +11,20 @@
 \usepackage{float}
 \usepackage[hidelinks]{hyperref}
 
+\graphicspath{{multivariate-forecasting/plots/}{plots/}}
+
 \lstset{
   basicstyle=\ttfamily\small,
   breaklines=true,
   frame=single,
   backgroundcolor=\color{gray!8},
-  columns=fullflexible
+  columns=fullflexible,
+  keepspaces=true
 }
 
-\title{Electricity Consumption Forecasting with Recurrent Architectures\\
-\large Revised Single-Step Forecasting Experiment}
+\title{Multivariate Short-Term Electricity Load Forecasting with Deep Learning,\\
+SHAP-Based Feature Selection and Hyperparameter Optimization\\
+\large Final Report}
 \author{Erdem YILMAZ \\
 Adana Alparslan T\"urke\c{s} Science and Technology University \\
 Department of Artificial Intelligence Engineering}
@@ -34,349 +38,275 @@ Department of Artificial Intelligence Engineering}
 
 \begin{itemize}
   \item \url{https://github.com/eerdemYlmzz/electricity-consumption-forecasting}
+  \item All code, results and figures of this study are under \texttt{multivariate-forecasting/}.
 \end{itemize}
+
+
+\section{Summary}
+
+Following the revision request of 2026-09-03, the single-dataset, univariate study reported
+previously (Section~\ref{sec:prior}) was replaced by a multi-dataset, multivariate study in five
+phases. Eight candidate datasets were collected and processed, three were compared in detail, and
+the \textbf{Panama national electricity load} dataset was selected. Eight deep learning
+architectures were trained over six window lengths (48--168 hours, next-hour target), the best
+configuration was explained with SHAP at feature level, top-$k$ feature subsets were evaluated, and
+the selected subset was tuned with Optuna and Random Search.
+
+The final model is a bidirectional GRU with a 72-hour window, four input features (the target's own
+history and temperature at three locations) and tuned hyperparameters. On the test partition it
+reaches \textbf{MAE $=$ 14.17\,MW, RMSE $=$ 19.73\,MW, $R^2 = 0.9892$, MAPE $=$ 1.13\%}, against
+RMSE $=$ 59.99\,MW for the persistence reference.
 
 
 \section{Revision Compliance}
 
-This report supersedes the previous progress report. The table below maps each item of the
-revision request to the action taken and to the file where it can be verified.
-
 \begin{table}[H]
 \centering
 \small
-\begin{tabular}{p{0.30\textwidth}p{0.44\textwidth}p{0.18\textwidth}}
+\begin{tabular}{p{0.34\textwidth}p{0.42\textwidth}p{0.16\textwidth}}
 \toprule
-\textbf{Revision item} & \textbf{Action} & \textbf{Location} \\
+\textbf{Requirement} & \textbf{What was done} & \textbf{Location} \\
 \midrule
-1. Redefine the prediction problem &
-Task restated as one-hour history $\rightarrow$ next 10-minute step;
-\texttt{SEQUENCE\_LENGTH} $=6$, \texttt{FORECAST\_HORIZON} $=1$ &
-Section~\ref{sec:problem} \\
+0. $\geq$8 candidate datasets, $\geq$3 compared in detail, $\geq$10 usable features, hourly
+preferred &
+8 datasets collected and processed, one notebook each; 3 compared in detail &
+Section~\ref{sec:phase0} \\
 \addlinespace
-1. Correct the \texttt{\# 60 stride} comment &
-Corrected: 60 was the window length, the stride is 1 &
-\texttt{lstm-model.ipynb} \\
+1. Baseline models on all features: MLP, Simple RNN, LSTM, GRU (+ optional) &
+8 architectures (MLP, SimpleRNN, LSTM, GRU, LSTM+Attention, BiGRU, 1D-CNN, TCN) &
+Section~\ref{sec:phase1} \\
 \addlinespace
-1. No shuffling; split before windowing &
-Already in place; retained &
-Section~\ref{sec:split} \\
+1. Windows 48/72/96/120/144/168\,h $\rightarrow$ next 1\,h, stride 1 &
+All six windows, horizon 1, stride 1; 48 runs &
+Section~\ref{sec:phase1} \\
 \addlinespace
-2. Apply normalization &
-\texttt{StandardScaler} fitted on the training partition only; metrics computed after
-\texttt{inverse\_transform} &
-Section~\ref{sec:scaling} \\
+1. Chronological split, no shuffle, no persistent validation set, explicit window boundaries &
+80/20 chronological split before windowing; window boundary unit test in code &
+Section~\ref{sec:protocol} \\
 \addlinespace
-3. Add simple reference models &
-Three added: persistence, seasonal naive, moving average &
-Section~\ref{sec:references} \\
+2. SHAP or LIME, aggregated to feature level (no per-lag importances) &
+SHAP (\texttt{GradientExplainer}); $|$SHAP$|$ summed over all lags per feature &
+Section~\ref{sec:phase2} \\
 \addlinespace
-4. Simple, explainable architecture &
-Main model is hidden $=32$, one layer (4\,513 parameters); a larger model is reported
-separately with validation evidence &
-Section~\ref{sec:architecture} \\
+3. Top-$k$ subsets, $k \in \{3,4,5,6,8,10\}$ &
+All six subsets retrained and evaluated; the all-feature Phase 1 result included for comparison &
+Section~\ref{sec:phase3} \\
 \addlinespace
-4. Remove unused variables &
-\texttt{self.tanh}, \texttt{self.relu} and \texttt{self.input\_size} removed &
-\texttt{lstm-model.ipynb} \\
+4. Optuna plus one additional method, only on the selected features &
+Optuna (TPE) and Random Search, 30 trials each, on the $k=4$ subset &
+Section~\ref{sec:phase4} \\
 \addlinespace
-5. Describe the prediction mode correctly &
-Stated as sliding-window one-step-ahead on observed values; explicitly not a long-horizon
-forecast &
-Section~\ref{sec:problem} \\
+5. Final retraining and evaluation with MAE, RMSE, $R^2$ &
+Retrained on the full training partition, evaluated once; MAE, RMSE, $R^2$, MAPE &
+Section~\ref{sec:phase5} \\
 \addlinespace
-6. Improve the figures &
-Five figures produced, all with real date-time axes &
-Section~\ref{sec:figures} \\
-\addlinespace
-6. Do not label the axis kWh &
-The unit is not documented in the source; all axes and tables now read ``Consumption'' &
-Section~\ref{sec:unit} \\
+Deliverables: CSV results, figures, summary table &
+6 CSV files, 9 figures, pipeline summary table &
+Section~\ref{sec:outputs} \\
 \bottomrule
 \end{tabular}
-\caption{Revision items and the corresponding changes.}
+\caption{Requirements of the revision request and where each is addressed.}
 \end{table}
 
-\noindent
-\textbf{Note on item 3.} In the revision document the sentence ``the results should be compared
-with at least two simple methods'' is followed by an empty bullet list, so the intended methods
-were not specified. Three standard references were selected and are defined explicitly in
-Section~\ref{sec:references}.
 
+\section{Phase 0: Dataset Research}
+\label{sec:phase0}
 
-\section{Problem Definition}
-\label{sec:problem}
-
-The series is sampled every 10 minutes, so one hour of history corresponds to six samples. The
-task is:
-
-\begin{quote}
-Using the consumption values of the past hour, predict the consumption value of the next
-10-minute step.
-\end{quote}
-
-\begin{table}[H]
-\centering
-\begin{tabular}{lcl}
-\toprule
-\textbf{Parameter} & \textbf{Value} & \textbf{Meaning} \\
-\midrule
-\texttt{SEQUENCE\_LENGTH}  & 6 & window length: $6 \times 10$ minutes $=$ 1 hour of history \\
-\texttt{FORECAST\_HORIZON} & 1 & one step ahead, i.e.\ 10 minutes \\
-Stride                     & 1 & the window advances by one sample \\
-\bottomrule
-\end{tabular}
-\caption{Task parameters. The dataset has no one-minute observations, so a one-minute-ahead
-problem cannot be posed on this data; the smallest available horizon is 10 minutes.}
-\end{table}
-
-\subsection{How the predictions are produced}
-
-This is \textbf{sliding-window one-step-ahead prediction}. Every prediction is computed from six
-\emph{observed} measurements. The model is never fed its own output as input, and the test period
-is not generated in one pass.
-
-\begin{quote}
-The model predicts the consumption 10 minutes ahead \emph{given that the actual measurements of
-the previous hour are known}.
-\end{quote}
-
-\noindent
-The results must therefore not be read as a long-horizon forecast. Free-running (autoregressive)
-multi-step forecasting is a different experiment and has not been performed.
-
-\subsection{Correction to the previous configuration}
-
-The earlier code contained:
-
-\begin{lstlisting}[language=Python]
-SEQUENCE_LENGTH = 60  # 60 stride
-\end{lstlisting}
-
-\noindent
-The comment was wrong: 60 was the \emph{window length} in samples, not the stride. The stride in
-that implementation was 1, as it is here. The comment has been corrected in the notebook, and the
-revised experiment uses a window of 6.
-
-
-\section{Dataset}
-
-\subsection{Source}
-
-The dataset is the \emph{Power Consumption of Tetouan City} dataset.
+\subsection{Selection Criteria}
 
 \begin{itemize}
-  \item Kaggle: \url{https://www.kaggle.com/datasets/fedesoriano/electric-power-consumption}
-  \item UCI Machine Learning Repository:
-        \url{https://archive.ics.uci.edu/dataset/849/power+consumption+of+tetouan+city}
+  \item At least 10 usable features besides the target; timestamps, row IDs and constant columns
+        do not count.
+  \item Hourly sampling preferred.
+  \item Reported per candidate: source, date range, sampling frequency, row count, feature count,
+        target variable, units and missing-data situation.
 \end{itemize}
 
-\subsection{Related Publication}
+\subsection{Candidates}
 
-\begin{quote}
-A. Salam and A. E. Hibaoui, ``Comparison of Machine Learning Algorithms for the Power
-Consumption Prediction: --- Case Study of Tetouan city ---,'' \emph{2018 6th International
-Renewable and Sustainable Energy Conference (IRSEC)}, Rabat, Morocco, 2018, pp. 1--5,
-doi: 10.1109/IRSEC.2018.8703007.
-\end{quote}
-
-\subsection{Original Features}
-
-Temperature, Humidity, Wind Speed, General Diffuse Flows, Diffuse Flows, and Power Consumption for
-Zones 1, 2 and 3. Only \textbf{Zone 1} consumption is used in this study.
-
-\subsection{Unit of the Target Variable}
-\label{sec:unit}
-
-The source dataset does not document the physical unit of the consumption columns. The values were
-divided by 1000 during preprocessing (the raw Kaggle value $34055.6962$ corresponds to $34.055696$
-in the processed file), which changes the magnitude but does not establish the unit. Accordingly,
-\textbf{no physical unit is claimed anywhere in this report}: all axis labels and table headings
-read ``Consumption''. Confirming the unit against the dataset documentation remains an open item.
-
-\subsection{Timestamp Correction}
-
-The \texttt{datetime} column of \texttt{data/data\_processed.csv} does not match the source data.
-Preprocessing kept only the hour and minute,
-
-\begin{lstlisting}[language=Python]
-df["time"] = df["time"].apply(lambda x: pd.to_datetime(x).strftime("%H:%M"))
-\end{lstlisting}
-
-\noindent
-and the date component was subsequently regenerated, producing a synthetic range of
-2025-07-01 to 2026-06-29. The true range of the source dataset is 2017-01-01 to 2017-12-30.
-
-Because the revision requires real dates and times on the plot axes, plotting synthetic dates
-would have been worse than plotting sample indices. The true index is therefore reconstructed in
-\texttt{lstm\_forecast.py}. This is exact rather than approximate: the file contains 52\,416 rows
-at a 10-minute stride, which is exactly 364 days, so
-
-\begin{lstlisting}[language=Python]
-pd.date_range("2017-01-01 00:00", periods=52416, freq="10min")
-\end{lstlisting}
-
-\noindent
-reproduces 2017-01-01 00:00 to 2017-12-30 23:50. The ordering and spacing of the samples were never
-affected by the preprocessing error; only the labels were. Regenerating the \texttt{datetime}
-column correctly in the preprocessing stage is recommended.
-
-\subsection{Data Used}
+All eight candidates were downloaded from sources that need no account or API key, and each has
+its own processing notebook under \texttt{multivariate-forecasting/notebooks/}. Sources that require
+registration (ENTSO-E, EIA, Copernicus/ERA5, Kaggle-hosted sets such as ASHRAE) were not used.
 
 \begin{table}[H]
 \centering
-\begin{tabular}{ll}
+\scriptsize
+\begin{tabular}{clp{0.20\textwidth}rrlp{0.20\textwidth}}
 \toprule
-\textbf{Property} & \textbf{Value} \\
+\textbf{\#} & \textbf{Domain} & \textbf{Target (unit)} & \textbf{Rows} & \textbf{Feat.} &
+\textbf{Range} & \textbf{Note} \\
 \midrule
-Shape & $52416 \times 3$ \\
-Sampling interval & 10 minutes \\
-True date range & 2017-01-01 00:00 to 2017-12-30 23:50 (364 days) \\
-\texttt{consumption} & stored as \texttt{float64}, e.g.\ 34.055696 (unit undocumented) \\
-Feature count & 1 (Zone 1 consumption only) \\
-Scaling & \texttt{StandardScaler}, fitted on the training partition only \\
+1 & building energy & grid import (kWh, diffed from cumulative) & 10\,429 & 19 & 2016-03 -- 2017-06 &
+only the \texttt{industrial3} sub-meter group clears 10 features \\
+2 & building energy & Appliances (Wh) & 3\,289 & 25 & 2016-01 -- 2016-05 &
+resampled 10\,min $\rightarrow$ 1\,h; duplicate noise columns dropped \\
+3 & solar & GHI, \texttt{ALLSKY\_SFC\_SW\_DWN} (Wh/m$^2$) & 43\,824 & 13 & 2018 -- 2022 &
+100\% complete; DNI/DIFF excluded as a leaky decomposition of the target \\
+4 & air quality & PM2.5 & 33\,339 & 12 & 2013-03 -- 2017-02 &
+$\sim$5\% of hourly steps missing after cleaning \\
+5 & sustainable buildings & electricity (kWh) & 15\,979 & 11 & 2016 -- 2017 &
+weakest fit: only 7 real features, 4 are calendar-derived \\
+6 & wind generation & normalized wind power (0--1) & 16\,800 & 11 & 2012-01 -- 2013-12 &
+100\% complete; features derived from wind vectors \\
+7 & grid load & national demand (MW) & 45\,215 & 14 & 2015-01 -- 2020-02 &
+cleanest: 0 missing values, 0 gaps \\
+8 & household energy & Global active power (kW) & 34\,142 & 14 & 2006-12 -- 2010-11 &
+UCI household + NASA POWER weather join \\
 \bottomrule
 \end{tabular}
-\caption{Structure of the data used for training.}
+\caption{The eight candidates. 1: OPSD household data; 2: UCI Appliances Energy Prediction;
+3: NASA POWER, Izmir; 4: UCI Beijing Multi-Site Air Quality; 5: Building Data Genome 2;
+6: GEFCom2014 wind track; 7: Panama national load; 8: UCI Individual Household Electric Power
+Consumption joined with NASA POWER weather.}
 \end{table}
 
+\subsection{Detailed Comparison of Three Candidates}
 
-\section{Preprocessing}
-
-\subsection{Chronological Split}
-\label{sec:split}
-
-The raw series is split chronologically into 70\,/\,10\,/\,20 partitions \textbf{before} windowing,
-and the sliding windows are generated independently inside each partition. Nothing is shuffled.
-
-If the windows were generated first and split afterwards, a window near a boundary would take its
-inputs from one partition and its target from the next, leaking training timesteps into validation
-and test.
+Three candidates with a continuous physical regression target were compared in detail, so that the
+comparison is like for like (the bounded, normalized target of \#6 was deliberately excluded). \#8
+was preferred over \#1: both have comparable feature quality, but \#1 covers only 14 months
+(10\,429 rows) against roughly four years (34\,142 rows) for \#8.
 
 \begin{table}[H]
 \centering
 \small
-\begin{tabular}{lccccc}
+\begin{tabular}{p{0.16\textwidth}p{0.235\textwidth}p{0.235\textwidth}p{0.235\textwidth}}
 \toprule
-\textbf{Partition} & \textbf{Raw index} & \textbf{Length} & \textbf{Sequences} & \textbf{First timestamp} & \textbf{Last timestamp} \\
+& \textbf{\#7 Panama load} & \textbf{\#3 NASA POWER Izmir} & \textbf{\#8 Household + weather} \\
 \midrule
-Train      & $[0,\ 36691)$     & 36691 & 36685 & 2017-01-01 00:00 & 2017-09-12 19:00 \\
-Validation & $[36691,\ 41932)$ & 5241  & 5235  & 2017-09-12 19:10 & 2017-10-19 04:30 \\
-Test       & $[41932,\ 52416)$ & 10484 & 10478 & 2017-10-19 04:40 & 2017-12-30 23:50 \\
+Source & Panama grid operator (CND) and weather for 3 locations, Mendeley Data &
+NASA POWER hourly API, \texttt{community=RE} &
+UCI ML Repository (Sceaux, France) + NASA POWER weather \\
+\addlinespace
+Range & 2015-01-03 -- 2020-02-29 & 2018-01-01 -- 2022-12-31 & 2006-12-16 -- 2010-11-26 \\
+Sampling & hourly & hourly & minute data resampled to hourly \\
+Rows & 45\,215 & 43\,824 & 34\,142 \\
+Features & 14 & 13 & 14 \\
+Target & \texttt{national\_demand\_mw} (MW) & \texttt{ALLSKY\_SFC\_SW\_DWN} (Wh/m$^2$) &
+\texttt{Global\_active\_power} (kW) \\
+\addlinespace
+Missing data & none; no gaps in the hourly index & none; no gaps &
+no missing values; 445 hourly steps (1.3\%) absent, because hours with fewer than 55 of 60 valid
+minutes were dropped \\
+\addlinespace
+Remarks & truncated before 2020-03 to remove the COVID-19 demand shock &
+DNI and DIFF excluded: GHI $\approx$ DNI$\cdot\cos(\text{zenith})$ + DIFF would let the model
+reconstruct the target &
+power, voltage and intensity averaged; sub-metering summed per hour \\
 \bottomrule
 \end{tabular}
-\caption{Leakage-free chronological split. Each partition loses
-\texttt{SEQUENCE\_LENGTH} $=6$ samples to windowing.}
+\caption{Detailed comparison of the three shortlisted candidates.}
 \end{table}
 
-\subsection{Normalization}
-\label{sec:scaling}
+\subsection{Selected Dataset: Panama National Load}
 
-A \texttt{StandardScaler} is fitted on the training partition only and then applied to all three
-partitions:
+\#7 was selected for Phases 1--5 as the cleanest and largest candidate, with the most standard
+problem type.
+
+\begin{quote}
+E. Aguilar Madrid, ``Short-term electricity load forecasting (Panama case study),'' Mendeley Data,
+V1, 2021, doi: 10.17632/byx7sztj59.1.
+\end{quote}
+
+\noindent
+The target is \texttt{national\_demand\_mw}, the national electricity demand in MW. The 14 input
+features are:
+
+\begin{itemize}
+  \item \texttt{T2M}, \texttt{QV2M}, \texttt{TQL}, \texttt{W2M} --- temperature, humidity,
+        precipitation-related liquid water and wind speed --- each at three locations, identified
+        by the suffixes \texttt{\_toc}, \texttt{\_san} and \texttt{\_dav} (12 features);
+  \item \texttt{holiday} (binary holiday flag) and \texttt{school} (binary school-in-session flag).
+\end{itemize}
+
+\noindent
+The physical units of the weather columns were not verified against the source documentation, so
+they are not stated in this report. The original \texttt{Holiday\_ID} column (23 integer codes) was dropped in
+favour of the binary \texttt{holiday} flag, because feeding a nominal ID as an integer would imply a
+false ordering.
+
+\paragraph{COVID-19 truncation.} On the full series, the chronological 80/20 split would place the
+test period at 2019-05-23 -- 2020-06-27, which includes Panama's COVID-19 lockdown: April 2020
+averaged 1062\,MW against 1214--1278\,MW in April of every year 2016--2019. The training data has
+no precedent for this regime, so evaluating on it would measure degradation under an unmodelled
+shock rather than forecasting skill. The series is therefore truncated at 2020-03-01, dropping
+2\,833 of 48\,048 rows ($\sim$5.9\%) and leaving 45\,215 rows. The cut-off is a round boundary, not
+the exact date of the lockdown declaration.
+
+
+\section{Experimental Protocol}
+\label{sec:protocol}
+
+\subsection{Problem Definition}
+
+Using the past $L$ hours of all inputs, predict the national demand of the next hour:
+$L \in \{48, 72, 96, 120, 144, 168\}$, horizon $=1$, stride $=1$. This is sliding-window
+one-step-ahead prediction: every prediction uses observed inputs only, and the model never consumes
+its own output.
+
+\subsection{Chronological Split}
+
+The series is split 80/20 chronologically \textbf{before} windowing, and each partition is windowed
+independently. Nothing is shuffled across the split, and no test window reaches back into the
+training partition.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lrll}
+\toprule
+\textbf{Partition} & \textbf{Rows} & \textbf{First timestamp} & \textbf{Last timestamp} \\
+\midrule
+Train & 36\,172 & 2015-01-03 01:00 & 2019-02-18 04:00 \\
+Test  &  9\,043 & 2019-02-18 05:00 & 2020-02-29 23:00 \\
+\bottomrule
+\end{tabular}
+\caption{Chronological 80/20 split.}
+\end{table}
+
+\subsection{Window Boundaries}
+
+Window $i$ covers rows $[i,\ i+L)$ and its target is row $i+L+h-1$, i.e.\ row $i+L$ for $h=1$.
+Each partition of length $n$ therefore yields $n-L$ windows; the first $L$ hours of the test
+partition serve only as input.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{rrrl}
+\toprule
+\textbf{$L$ (h)} & \textbf{Train windows} & \textbf{Test windows} & \textbf{First test target} \\
+\midrule
+48  & 36\,124 & 8\,995 & 2019-02-20 05:00 \\
+72  & 36\,100 & 8\,971 & 2019-02-21 05:00 \\
+96  & 36\,076 & 8\,947 & 2019-02-22 05:00 \\
+120 & 36\,052 & 8\,923 & 2019-02-23 05:00 \\
+144 & 36\,028 & 8\,899 & 2019-02-24 05:00 \\
+168 & 36\,004 & 8\,875 & 2019-02-25 05:00 \\
+\bottomrule
+\end{tabular}
+\caption{Number of windows per partition and window length.}
+\end{table}
+
+\noindent
+The windowing function is checked by a unit test (\texttt{\_test\_create\_sequences}) that runs
+before every experiment and asserts the first and last window and target indices for
+horizons 1 and 2:
 
 \begin{lstlisting}[language=Python]
-from sklearn.preprocessing import StandardScaler
-
-scaler = StandardScaler()
-scaler.fit(train_values)
-
-train_scaled = scaler.transform(train_values)
-val_scaled   = scaler.transform(val_values)
-test_scaled  = scaler.transform(test_values)
+for i in range(num_samples):              # num_samples = n - seq_len - horizon + 1
+    X[i] = features[i : i + seq_len]
+    y[i] = target[i + seq_len + horizon - 1]
 \end{lstlisting}
 
-\noindent
-Fitting the scaler on the full series would carry the mean and variance of the validation and test
-periods into training and constitute leakage. The fitted statistics are
-$\mu = 32.9569$ and $\sigma = 7.2555$, computed on the training partition alone.
+\subsection{Inputs and Scaling}
 
-Before any metric is computed, both predictions and targets are transformed back:
+Each timestep of a window contains the 14 exogenous features plus the target's own value at that
+timestep, i.e.\ 15 inputs. Including the target's history is standard autoregressive input and not
+leakage: at prediction time $t$, the values at $t-L, \dots, t-1$ have already been observed, exactly
+like the weather features of those hours. Features and target have separate
+\texttt{StandardScaler}s fitted on the training partition only; all metrics are computed after
+\texttt{inverse\_transform}, in MW.
 
-\begin{lstlisting}[language=Python]
-y_pred_original = scaler.inverse_transform(y_pred_scaled)
-y_true_original = scaler.inverse_transform(y_true_scaled)
-\end{lstlisting}
-
-\noindent
-Every MAE, RMSE and MAPE value in this report is therefore expressed in the original consumption
-scale, and is directly comparable to the reference models.
-
-
-\section{Reference Models}
-\label{sec:references}
-
-Three training-free references are evaluated on exactly the same targets as the network. All three
-use only past values, so none of them leak.
-
-\begin{table}[H]
-\centering
-\begin{tabular}{lll}
-\toprule
-\textbf{Reference} & \textbf{Prediction} & \textbf{Interpretation} \\
-\midrule
-Persistence     & $\hat{y}_t = y_{t-1}$                        & repeat the last observed value \\
-Seasonal naive  & $\hat{y}_t = y_{t-144}$                      & same time of day, previous day \\
-Moving average  & $\hat{y}_t = \frac{1}{6}\sum_{k=1}^{6} y_{t-k}$ & mean of the input window \\
-\bottomrule
-\end{tabular}
-\caption{Reference models. $144 = 24\,\mathrm{h} / 10\,\mathrm{min}$ is one full day of samples.}
-\end{table}
-
-\begin{table}[H]
-\centering
-\begin{tabular}{lccccc}
-\toprule
-\textbf{Reference} & \textbf{MSE} & \textbf{RMSE} & \textbf{MAE} & \textbf{MAPE} & \textbf{R2} \\
-\midrule
-Persistence    & 0.3025 & 0.5500 & 0.3696 & 1.27\% & 0.9920 \\
-Seasonal naive & 2.2303 & 1.4934 & 1.0058 & 3.47\% & 0.9414 \\
-Moving average & 2.3903 & 1.5461 & 1.1002 & 3.74\% & 0.9372 \\
-\bottomrule
-\end{tabular}
-\caption{Reference models on the test partition, original consumption scale.}
-\end{table}
-
-\noindent
-Persistence is by a wide margin the strongest of the three at this horizon: over 10 minutes the
-last observed value carries far more information than either the previous day's value at the same
-time or the mean of the past hour. The moving average is the weakest because averaging six samples
-lags the signal during the steep morning and evening transitions. \textbf{Persistence is therefore
-the threshold the trained model has to beat}; comparing against the two weaker references alone
-would overstate the model's value.
-
-
-\section{Model Architecture}
-\label{sec:architecture}
-
-The input is a single feature over six timesteps, so the revision specifies a small starting
-model. That configuration is the main model of this report.
-
-\begin{table}[H]
-\centering
-\begin{tabular}{lcc}
-\toprule
-\textbf{Parameter} & \textbf{Main model} & \textbf{Capacity check} \\
-\midrule
-\texttt{input\_size}   & 1 & 1 \\
-\texttt{hidden\_size}  & 32 & 64 \\
-\texttt{num\_layers}   & 1 & 2 \\
-\texttt{output\_size}  & 1 & 1 \\
-Trainable parameters   & 4\,513 & 50\,497 \\
-\bottomrule
-\end{tabular}
-\caption{Architectures. Both are trained under an identical protocol: same seed, split, scaler,
-optimizer, epoch budget and stopping rule.}
-\end{table}
-
-\noindent
-The unused attributes of the earlier implementation --- \texttt{self.tanh}, \texttt{self.relu} and
-\texttt{self.input\_size} --- were defined in the constructor but never referenced in
-\texttt{forward()}. They have been removed; the class now defines only the LSTM and the output
-layer.
-
-
-\section{Training Setup}
+\subsection{Training}
 
 \begin{table}[H]
 \centering
@@ -384,434 +314,497 @@ layer.
 \toprule
 \textbf{Parameter} & \textbf{Value} \\
 \midrule
-Loss function & MSELoss \\
-Optimizer & Adam \\
+Loss / optimizer & MSELoss / Adam \\
 Learning rate & $1 \times 10^{-3}$ \\
 Batch size & 64 \\
-Shuffle & False \\
-Maximum epochs & 50 \\
-Early stopping patience & 8 epochs on validation loss \\
-Seed & 42 (\texttt{random}, \texttt{numpy}, \texttt{torch}) \\
+Hidden size & 64 \\
+Epochs & 30, fixed (no validation set, no early stopping) \\
+Regularization & none \\
+Seed & 42 (\texttt{random}, \texttt{numpy}, \texttt{torch}), reset before every run \\
 \bottomrule
 \end{tabular}
-\caption{Training hyperparameters.}
+\caption{Phase 1--3 training configuration.}
 \end{table}
 
 \noindent
-The weights of the best validation epoch are restored before the test partition is evaluated. The
-seed is fixed so that the two architectures differ only in capacity and not in initialisation.
+The order of training minibatches is shuffled each epoch. This does not violate the no-shuffle
+rule, which concerns the train/test split: each window is already a self-contained (past, next
+hour) pair.
+
+\subsection{Metrics and Reference}
+
+MAE, RMSE and $R^2$ are reported as required, and MAPE in addition; MAPE is safe on this target
+because test-period demand, on which all metrics are computed, never falls below 816\,MW (the series
+minimum, 85\,MW on 2019-01-20, lies in the training partition). A \textbf{persistence} reference
+($\hat{y}_t = y_{t-1}$, no training) is evaluated on exactly the same target indices as the models
+for each window length.
 
 
-\section{Results}
+\section{Phase 1: Baseline Models on All Features}
+\label{sec:phase1}
 
-\begin{table}[H]
-\centering
-\begin{tabular}{lccccc}
-\toprule
-\textbf{Model} & \textbf{MSE} & \textbf{RMSE} & \textbf{MAE} & \textbf{MAPE} & \textbf{R2} \\
-\midrule
-Persistence                   & 0.3025 & 0.5500 & 0.3696 & 1.27\% & 0.9920 \\
-Seasonal naive                & 2.2303 & 1.4934 & 1.0058 & 3.47\% & 0.9414 \\
-Moving average                & 2.3903 & 1.5461 & 1.1002 & 3.74\% & 0.9372 \\
-\midrule
-LSTM, hidden 32, 1 layer      & 0.1663 & 0.4078 & 0.2830 & 0.99\% & 0.9956 \\
-LSTM, hidden 64, 2 layers     & 0.1307 & 0.3616 & 0.2556 & 0.90\% & 0.9966 \\
-\bottomrule
-\end{tabular}
-\caption{Test partition, original consumption scale. The test partition was evaluated once, after
-training and model selection were complete.}
-\end{table}
+\subsection{Architectures}
 
 \begin{table}[H]
 \centering
-\begin{tabular}{lccccc}
+\small
+\begin{tabular}{lp{0.56\textwidth}r}
 \toprule
-\textbf{Model} & \textbf{MSE} & \textbf{RMSE} & \textbf{MAE} & \textbf{MAPE} & \textbf{R2} \\
+\textbf{Model} & \textbf{Structure} & \textbf{Parameters} \\
 \midrule
-Persistence                   & 0.3814 & 0.6176 & 0.4162 & 1.23\% & 0.9910 \\
-Seasonal naive                & 2.8999 & 1.7029 & 1.2041 & 3.67\% & 0.9315 \\
-Moving average                & 3.2015 & 1.7893 & 1.2620 & 3.67\% & 0.9244 \\
-\midrule
-LSTM, hidden 32, 1 layer      & 0.1517 & 0.3895 & 0.2610 & 0.79\% & 0.9964 \\
-LSTM, hidden 64, 2 layers     & 0.1192 & 0.3452 & 0.2375 & 0.73\% & 0.9972 \\
+MLP & flattened window $\rightarrow$ 2 hidden layers (64, GELU) $\rightarrow$ 1 & 50\,369 -- 165\,569 \\
+SimpleRNN & 1-layer RNN, last hidden state $\rightarrow$ linear & 5\,249 \\
+LSTM & 1-layer LSTM, last hidden state $\rightarrow$ linear & 20\,801 \\
+GRU & 1-layer GRU, last hidden state $\rightarrow$ linear & 15\,617 \\
+LSTM+Attention & LSTM + Bahdanau additive attention: query $=$ final hidden state, keys and values
+are separate learned projections of all hidden states; context concatenated with the final state &
+33\,410 \\
+BiGRU & bidirectional GRU, final forward and backward states concatenated $\rightarrow$ linear &
+31\,233 \\
+1D-CNN & 2 Conv1d layers (kernel 3, GELU) + global average pooling & 15\,361 \\
+TCN & causal dilated Conv1d stack (kernel 3, dilation $2^i$), depth chosen so the receptive field
+covers the whole window & 52\,417 -- 77\,121 \\
 \bottomrule
 \end{tabular}
-\caption{Validation partition at the selected epoch. These values are optimistically biased,
-because the epoch was chosen by minimising validation loss.}
-\end{table}
-
-\begin{table}[H]
-\centering
-\begin{tabular}{lcccc}
-\toprule
-\textbf{Model} & \textbf{Parameters} & \textbf{Epochs run} & \textbf{Best epoch} & \textbf{Stopped early} \\
-\midrule
-LSTM, hidden 32, 1 layer  & 4\,513  & 20 & 12 & yes \\
-LSTM, hidden 64, 2 layers & 50\,497 & 50 & 47 & no \\
-\bottomrule
-\end{tabular}
-\caption{Training behaviour (maximum 50 epochs, patience 8).}
-\end{table}
-
-\subsection{Justification for the Larger Model}
-
-The revision requires that any model larger than the mandated baseline be justified with
-validation results. The comparison is as follows.
-
-\begin{table}[H]
-\centering
-\begin{tabular}{lccc}
-\toprule
-\textbf{Quantity} & \textbf{hidden 32, 1 layer} & \textbf{hidden 64, 2 layers} & \textbf{Change} \\
-\midrule
-Validation RMSE & 0.3895 & 0.3452 & $-11.4\%$ \\
-Test RMSE       & 0.4078 & 0.3616 & $-11.3\%$ \\
-Parameters      & 4\,513 & 50\,497 & $\times 11.2$ \\
-\bottomrule
-\end{tabular}
-\caption{Capacity comparison. The ordering established on validation is confirmed on test.}
+\caption{Phase 1 architectures. MLP and TCN parameter counts grow with the window length.}
 \end{table}
 
 \noindent
-The larger model is better on validation by 11.4\%, and the ordering chosen on validation is
-confirmed on the test partition, which is the meaningful check. Two qualifications apply:
+The first LSTM+Attention version used query-less attention pooling without a separate value
+projection and degraded at long windows ($R^2$ of 0.84--0.89 from 120\,h onward). It was rewritten
+in the Bahdanau form above, after which it is stable across all windows.
 
-\begin{itemize}
-  \item The larger model did \textbf{not} trigger early stopping: it consumed the full 50-epoch
-        budget and its best epoch was 47, so it was still improving when training ended. The
-        reported gap is therefore a lower bound on its advantage, not a converged measurement.
-  \item The improvement costs 11.2 times more parameters for an 11.3\% reduction in test RMSE.
-        Whether that trade is worthwhile depends on the purpose. For the architecture comparison
-        planned next (GRU, BiGRU, attention, TCN), the smaller model is the better control because
-        it converges in 20 epochs and its results are reproducible within a short budget.
-\end{itemize}
+\subsection{Results}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lrrrrrr}
+\toprule
+\textbf{Model} & \textbf{48h} & \textbf{72h} & \textbf{96h} & \textbf{120h} & \textbf{144h} & \textbf{168h} \\
+\midrule
+MLP            & 31.77 & 28.00 & 30.29 & 32.15 & 31.89 & 34.82 \\
+SimpleRNN      & 24.59 & 22.11 & 22.35 & 23.46 & 23.26 & 30.67 \\
+LSTM           & 23.89 & 21.90 & 22.13 & 22.66 & 23.92 & 23.11 \\
+GRU            & 24.22 & 21.02 & \textbf{21.62} & \textbf{22.60} & \textbf{21.31} & 22.66 \\
+LSTM+Attention & 23.49 & 21.61 & 22.20 & 23.06 & 22.28 & 23.29 \\
+BiGRU          & \textbf{22.65} & \textbf{20.99} & 22.22 & 22.98 & 22.53 & \textbf{22.41} \\
+1D-CNN         & 32.72 & 37.95 & 39.47 & 43.57 & 49.67 & 107.78 \\
+TCN            & 25.35 & 24.31 & 24.85 & 24.44 & 33.00 & 26.45 \\
+\midrule
+Persistence    & 60.01 & 59.99 & 59.98 & 59.98 & 60.01 & 60.06 \\
+\bottomrule
+\end{tabular}
+\caption{Test RMSE (MW) per architecture and window length. Bold: best per window.}
+\end{table}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lrrrrrr}
+\toprule
+\textbf{Model} & \textbf{48h} & \textbf{72h} & \textbf{96h} & \textbf{120h} & \textbf{144h} & \textbf{168h} \\
+\midrule
+MLP            & 0.9719 & 0.9782 & 0.9745 & 0.9713 & 0.9718 & 0.9664 \\
+SimpleRNN      & 0.9832 & 0.9864 & 0.9861 & 0.9847 & 0.9850 & 0.9739 \\
+LSTM           & 0.9841 & 0.9867 & 0.9864 & 0.9857 & 0.9841 & 0.9852 \\
+GRU            & 0.9837 & 0.9877 & 0.9870 & 0.9858 & 0.9874 & 0.9858 \\
+LSTM+Attention & 0.9846 & 0.9870 & 0.9863 & 0.9852 & 0.9862 & 0.9850 \\
+BiGRU          & 0.9857 & 0.9877 & 0.9863 & 0.9853 & 0.9859 & 0.9861 \\
+1D-CNN         & 0.9702 & 0.9599 & 0.9566 & 0.9472 & 0.9315 & 0.6777 \\
+TCN            & 0.9821 & 0.9836 & 0.9828 & 0.9834 & 0.9698 & 0.9806 \\
+\midrule
+Persistence    & 0.8998 & 0.8999 & 0.8999 & 0.8999 & 0.9000 & 0.8999 \\
+\bottomrule
+\end{tabular}
+\caption{Test $R^2$ per architecture and window length.}
+\end{table}
 
 \noindent
-The main model of this report is therefore the mandated hidden $=32$, one-layer configuration, and
-the larger configuration is reported as evidence rather than adopted.
+Full results, including MAE, MAPE, parameter counts and training time, are in
+\texttt{results/phase1\_baseline\_results.csv}.
 
-
-\section{Figures}
-\label{sec:figures}
-
-All figures below use the main model (hidden 32, one layer). The horizontal axis shows real dates
-and times, and the vertical axis is labelled ``Consumption'' because the unit is undocumented.
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=\textwidth]{revised_loss_curves.png}
-\caption{Training and validation loss per epoch for both architectures. The dotted line marks the
-epoch whose weights were restored. Losses are in the standardized scale in which the network is
-trained. In the left panel the validation loss turns upward after epoch 12 while the training loss
-keeps falling, which is what triggers early stopping; the rise is small (0.002882 to 0.002899).
-In the right panel the larger model is still descending at epoch 50.}
-\label{fig:loss}
-\end{figure}
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=\textwidth]{revised_test_actual_vs_predicted.png}
-\caption{Actual and predicted consumption over the whole test period, 2017-10-19 to 2017-12-30.}
-\label{fig:testfull}
-\end{figure}
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=\textwidth]{revised_test_week_zoom.png}
-\caption{First week of the test period, 2017-10-19 to 2017-10-26. The daily cycle and the sharp
-evening peak are both reproduced; the visible discrepancies are concentrated at the turning
-points.}
-\label{fig:week}
-\end{figure}
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=\textwidth]{revised_test_errors.png}
-\caption{Prediction error over time (top) and the distribution of the errors (bottom). The error
-series is centred on zero with no visible trend across the test period; the largest excursions
-coincide with rapid transitions in the daily cycle.}
-\label{fig:errors}
-\end{figure}
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.72\textwidth]{revised_test_scatter.png}
-\caption{Predicted against actual consumption on the test partition, with the $y=x$ reference
-line. Spread around the line is roughly uniform across the range, indicating no systematic bias at
-high or low consumption levels.}
-\label{fig:scatter}
-\end{figure}
-
-
-\section{Findings}
+\subsection{Observations}
 
 \begin{enumerate}
-  \item \textbf{Both trained models beat every reference.} Against persistence --- the strongest
-        reference --- the mandated model reduces test RMSE by 25.9\% (0.5500 to 0.4078) and the
-        larger model by 34.3\% (0.5500 to 0.3616). Against seasonal naive and moving average the
-        margin exceeds 70\%.
+  \item \textbf{Best configuration: BiGRU at 72\,h} --- RMSE 20.99\,MW, $R^2 = 0.9877$,
+        MAPE 1.21\%. GRU at 72\,h is practically tied (RMSE 21.02\,MW, $R^2 = 0.9877$).
+  \item \textbf{Every trained configuration except 1D-CNN at 168\,h beats persistence by a wide
+        margin.} Persistence reaches $R^2 \approx 0.90$ at every window length; the recurrent models
+        reach 0.97--0.99, while 1D-CNN at 168\,h (RMSE 107.78\,MW, $R^2 = 0.68$) is worse than
+        persistence (60.06\,MW, $R^2 = 0.90$). The high
+        $R^2$ values are therefore model skill on top of the series' own autocorrelation, not a
+        restatement of it.
+  \item \textbf{The target's own history is the dominant signal.} In an earlier run without the
+        target's lag as input, $R^2$ stayed between 0.32 and 0.55 for all architectures and
+        windows. With it, $R^2$ is between 0.93 and 0.99 in every configuration except 1D-CNN at
+        168\,h.
+  \item \textbf{1D-CNN degrades with window length} ($R^2 = 0.68$ at 168\,h): two undilated
+        convolutions have a fixed, short receptive field, unlike the TCN, whose depth scales with the
+        window.
+  \item \textbf{Longer windows do not help.} Every architecture except 1D-CNN (best at 48\,h)
+        reaches its lowest RMSE at 72\,h; no architecture improves beyond 72\,h.
+\end{enumerate}
 
-  \item \textbf{A high $R^2$ is not by itself evidence of a good model on this dataset.}
-        Persistence reaches $R^2 = 0.9920$ and $\mathrm{MAPE} = 1.27\%$ without any training,
-        because consecutive 10-minute values differ very little relative to their magnitude. Only
-        the margin over persistence is informative, which is why the reference models are reported
-        alongside every result.
+\subsection{Overfitting}
 
-  \item \textbf{Shortening the window from 60 to 6 improved the result.} Under the previous
-        configuration the same architecture (hidden 64, 2 layers, standardized) reached a test RMSE
-        of 0.4047 with a 60-step window; with a 6-step window it reaches 0.3616, an improvement of
-        10.7\%. Persistence scores 0.5507 and 0.5500 on the two target sets respectively, so the
-        two experiments are directly comparable. For a 10-minute-ahead prediction the additional 54
-        steps of history carried no usable information and made optimisation harder.
+With no validation set, training loss falls throughout the 30 epochs while test RMSE bottoms out
+earlier: epoch 23 of 30 for the representative GRU / 48\,h run (Figure~\ref{fig:p1overfit}). Dropout
+and weight decay were tried and barely changed the epoch-30 results; tuning their strength, or the
+epoch count, by watching test RMSE would itself be leakage. The models were therefore kept
+unregularized with a fixed 30-epoch budget, and the Phase 1 numbers reflect what that budget
+produces rather than a tuned stopping point.
 
-  \item \textbf{The seasonal reference is weak at this horizon, and this bounds what the
-        experiment can show.} Predicting from the same time on the previous day gives RMSE 1.4934
-        against 0.5500 for persistence. At a 10-minute horizon the recent value dominates the daily
-        pattern, so the experiment cannot demonstrate that the model has learned daily or weekly
-        structure. Demonstrating that requires a longer horizon, where persistence degrades and the
-        seasonal reference becomes competitive.
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{phase1_window_length_comparison.png}
+\caption{Test RMSE and $R^2$ against window length for all architectures and the persistence
+reference.}
+\label{fig:p1window}
+\end{figure}
 
-  \item \textbf{Early stopping behaved differently for the two capacities.} The small model reached
-        its best validation loss at epoch 12 and stopped at epoch 20; the large model was still
-        improving at epoch 47 and exhausted the budget. The overfitting signature is therefore
-        visible in the small model and absent in the large one within this budget, which is the
-        opposite of the naive expectation and follows from the large model's slower convergence.
-        The signature is real but slight: the small model's validation loss rises from 0.002882 at
-        epoch 12 to 0.002899 at epoch 19, a change of 0.6\%, while its training loss falls from
-        0.003867 to 0.003710 over the same span. Overfitting is not what limits accuracy here.
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{phase1_overfitting_evidence.png}
+\caption{Training loss and test RMSE per epoch, GRU, 48\,h window. Test RMSE is lowest at epoch 23
+while training loss keeps falling.}
+\label{fig:p1overfit}
+\end{figure}
 
-  \item \textbf{The validation--test gap persists.} The main model reports RMSE 0.3895 on
-        validation and 0.4078 on test. Two effects contribute: the epoch was selected by minimising
-        validation loss, which biases the validation figure optimistically, and the test partition
-        is chronologically later (mid-October to end of December against mid-September to
-        mid-October), so seasonal drift is present. Notably the reference models show the opposite
-        movement --- persistence improves from 0.6176 on validation to 0.5500 on test --- so the
-        test period is intrinsically easier for a trivial predictor while being harder for the
-        model. This is worth isolating.
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{phase1_actual_vs_predicted.png}
+\caption{Actual and predicted demand, best Phase 1 configuration (BiGRU, 72\,h), first 14 days of
+test predictions (from 2019-02-21 05:00).}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{phase1_error_over_time.png}
+\caption{Prediction error over the full test period, best Phase 1 configuration.}
+\end{figure}
+
+
+\section{Phase 2: SHAP Feature-Level Importance}
+\label{sec:phase2}
+
+\subsection{Method}
+
+\begin{itemize}
+  \item \textbf{Model explained:} the best Phase 1 configuration, BiGRU at 72\,h, reloaded from its
+        Phase 1 checkpoint rather than retrained.
+  \item \textbf{Explainer:} \texttt{shap.GradientExplainer}, which works directly on the trained
+        PyTorch model. It runs on CPU, because the cuDNN RNN backward pass is not available in
+        evaluation mode on GPU.
+  \item \textbf{Samples:} 200 test windows explained against a background of 100 training windows,
+        both drawn with seed 42.
+  \item \textbf{Why only SHAP:} the requirement is at least one of SHAP or LIME. LIME's tabular
+        explainer perturbs inputs independently, which fits poorly with 72 strongly autocorrelated
+        lag steps per feature and is far more expensive here.
+\end{itemize}
+
+\subsection{Aggregation to Feature Level}
+
+SHAP returns one value $\phi_{n,l,j}$ per window $n$, lag position $l$ and input column $j$, i.e.\
+$72 \times 15 = 1080$ values per window. As required, these are collapsed to one score per feature
+by summing absolute values over all lags and averaging over the explained windows:
+\[
+I_j = \frac{1}{N} \sum_{n=1}^{N} \sum_{l=1}^{L} \left| \phi_{n,l,j} \right|,
+\qquad N = 200,\ L = 72 .
+\]
+No per-lag importance is reported anywhere.
+
+\subsection{Ranking}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{rlr}
+\toprule
+\textbf{Rank} & \textbf{Feature} & \textbf{Mean $|$SHAP$|$} \\
+\midrule
+1  & \texttt{national\_demand\_mw} (lag) & 1.3382 \\
+2  & \texttt{T2M\_toc}  & 0.2307 \\
+3  & \texttt{T2M\_dav}  & 0.1805 \\
+4  & \texttt{T2M\_san}  & 0.1551 \\
+5  & \texttt{QV2M\_toc} & 0.1521 \\
+6  & \texttt{QV2M\_dav} & 0.1202 \\
+7  & \texttt{QV2M\_san} & 0.0907 \\
+8  & \texttt{W2M\_san}  & 0.0780 \\
+9  & \texttt{W2M\_toc}  & 0.0748 \\
+10 & \texttt{school}    & 0.0717 \\
+11 & \texttt{TQL\_san}  & 0.0580 \\
+12 & \texttt{W2M\_dav}  & 0.0527 \\
+13 & \texttt{TQL\_toc}  & 0.0500 \\
+14 & \texttt{TQL\_dav}  & 0.0365 \\
+15 & \texttt{holiday}   & 0.0207 \\
+\bottomrule
+\end{tabular}
+\caption{Feature-level SHAP ranking, BiGRU at 72\,h.}
+\end{table}
+
+\noindent
+The target's own history dominates, about six times the next feature, consistent with the Phase 1
+finding. Temperature at all three locations follows, then humidity; wind, liquid water and the
+calendar flags rank lowest.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{phase2_shap_feature_importance.png}
+\caption{Feature-level mean $|$SHAP$|$, aggregated over all 72 lags.}
+\end{figure}
+
+
+\section{Phase 3: Top-$k$ Feature Subsets}
+\label{sec:phase3}
+
+The top-$k$ features of the Phase 2 ranking were used for $k \in \{3,4,5,6,8,10\}$. Architecture
+and window (BiGRU, 72\,h) and the training protocol are identical to Phase 1, so only the feature
+set varies. Each subset is retrained from scratch. Its inputs are the corresponding columns of the Phase 1
+scaled inputs (scalers fitted on the training partition only); since \texttt{StandardScaler} works
+per column, this is identical to fitting a scaler on each subset. The $k=15$ row is the Phase 1 BiGRU / 72\,h result, which has the same setup.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{rrrrrrr}
+\toprule
+\textbf{$k$} & \textbf{Parameters} & \textbf{MAE} & \textbf{RMSE} & \textbf{$R^2$} & \textbf{MAPE} & \textbf{Train time (s)} \\
+\midrule
+3  & 26\,625 & 16.93 & 23.46 & 0.9847 & 1.37\% & 32.0 \\
+\textbf{4} & 27\,009 & \textbf{14.54} & \textbf{20.31} & \textbf{0.9885} & \textbf{1.16\%} & 31.2 \\
+5  & 27\,393 & 14.75 & 20.51 & 0.9883 & 1.18\% & 50.2 \\
+6  & 27\,777 & 14.78 & 20.63 & 0.9882 & 1.18\% & 40.3 \\
+8  & 28\,545 & 15.02 & 20.94 & 0.9878 & 1.20\% & 49.6 \\
+10 & 29\,313 & 14.88 & 20.62 & 0.9882 & 1.19\% & 51.4 \\
+15 & 31\,233 & 15.20 & 20.99 & 0.9877 & 1.21\% & 56.6 \\
+\bottomrule
+\end{tabular}
+\caption{Top-$k$ results on the test partition (MW). $k=4$: target lag, \texttt{T2M\_toc},
+\texttt{T2M\_dav}, \texttt{T2M\_san}.}
+\end{table}
+
+\noindent
+$k=4$ --- the target's history plus temperature at the three locations --- gives the best result,
+slightly better than all 15 features and with the shortest training time. Adding humidity, wind and
+calendar features beyond $k=4$ does not help and mildly hurts. With $k=3$, i.e.\ temperature at only
+two locations, RMSE rises to 23.46\,MW. The $k=4$ subset is carried into Phase 4.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{phase3_topk_performance.png}
+\caption{Test RMSE and $R^2$ against $k$; $k=15$ is the Phase 1 all-feature result.}
+\end{figure}
+
+
+\section{Phase 4: Hyperparameter Optimization}
+\label{sec:phase4}
+
+\subsection{Setup}
+
+HPO runs only on the Phase 3 $k=4$ feature set, BiGRU, 72\,h window.
+
+\begin{itemize}
+  \item \textbf{Methods:} Optuna with \texttt{TPESampler} (Bayesian, the required method) and Random
+        Search as the additional method. Random Search has no surrogate model and is the standard
+        baseline that Bayesian search is expected to beat (Bergstra and Bengio, 2012).
+  \item \textbf{Scoring without touching the test set:} the training partition is split
+        chronologically 85/15 into \texttt{hpo\_train} (30\,746 rows, 2015-01-03 01:00 --
+        2018-07-07 02:00) and \texttt{hpo\_val} (5\,426 rows, 2018-07-07 03:00 --
+        2019-02-18 04:00). Scalers are fitted on \texttt{hpo\_train} only. This split exists only
+        inside Phase 4; it is not a persistent validation set.
+  \item \textbf{Budget:} 30 trials per method, 12 epochs per trial (the goal is the relative
+        ranking of configurations, not a finished model), seed reset before every trial so that
+        only the hyperparameters vary.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{ll}
+\toprule
+\textbf{Hyperparameter} & \textbf{Search space} \\
+\midrule
+\texttt{hidden\_size}   & \{32, 64, 128, 256\} \\
+\texttt{learning\_rate} & log-uniform $[10^{-4},\ 10^{-2}]$ \\
+\texttt{batch\_size}    & \{32, 64, 128, 256\} \\
+\texttt{num\_layers}    & \{1, 2\} (BiGRU depth) \\
+\bottomrule
+\end{tabular}
+\caption{Search space.}
+\end{table}
+
+\subsection{Results}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lcc}
+\toprule
+& \textbf{Optuna (TPE)} & \textbf{Random Search} \\
+\midrule
+Best hidden size & 256 & 256 \\
+Best learning rate & $4.65 \times 10^{-4}$ & $7.96 \times 10^{-4}$ \\
+Best batch size & 32 & 128 \\
+Best number of layers & 1 & 1 \\
+Best validation RMSE (MW) & \textbf{22.16} & 22.39 \\
+Best validation $R^2$ & 0.9853 & 0.9849 \\
+Trial at which the best was found & 19th of 30 & 4th of 30 \\
+Cumulative training time to the best & 504\,s & 98\,s \\
+Total training time, 30 trials & 1\,329\,s & 1\,364\,s \\
+\bottomrule
+\end{tabular}
+\caption{Optuna against Random Search. Times are summed per-trial training times.}
+\end{table}
+
+\noindent
+Over the full 30-trial budget the two methods cost the same time (1\,329\,s and 1\,364\,s), because
+the cost of a trial is set by the sampled configuration, not by the method. Optuna found the better
+configuration (22.16 against 22.39\,MW). Random Search reached its best result much earlier --- the
+4th trial, after 98\,s --- and its best is within 1.0\% of Optuna's. That early hit is the outcome of
+one random draw with one seed and should not be read as a general speed advantage. Both methods
+selected hidden size 256 with one layer. The Optuna configuration is used in Phase 5.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{phase4_optuna_vs_random.png}
+\caption{Left: best validation RMSE so far against trial number. Right: training time per trial.}
+\end{figure}
+
+
+\section{Phase 5: Final Evaluation}
+\label{sec:phase5}
+
+The BiGRU is retrained with the Optuna configuration (hidden 256, 1 layer, learning rate
+$4.65 \times 10^{-4}$, batch 32; 402\,945 parameters) on the $k=4$ feature set and the 72\,h window,
+using the \textbf{full} training partition (not the 85\% HPO subset) and the 30-epoch budget. It is
+then evaluated once on the test partition.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lrrrr}
+\toprule
+& \textbf{MAE (MW)} & \textbf{RMSE (MW)} & \textbf{$R^2$} & \textbf{MAPE} \\
+\midrule
+Final model & 14.17 & 19.73 & 0.9892 & 1.13\% \\
+Persistence & 46.43 & 59.99 & 0.8999 & 3.69\% \\
+\bottomrule
+\end{tabular}
+\caption{Final test results. The final model reduces RMSE by 67.1\% relative to persistence.}
+\end{table}
+
+\subsection{Pipeline Summary}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{p{0.30\textwidth}rrrrrr}
+\toprule
+\textbf{Stage} & \textbf{$k$} & \textbf{Hidden} & \textbf{MAE} & \textbf{RMSE} & \textbf{$R^2$} & \textbf{MAPE} \\
+\midrule
+Phase 1 baseline (all features, default hyperparameters) & 15 & 64  & 15.20 & 20.99 & 0.9877 & 1.21\% \\
+Phase 3 top-$k$ (default hyperparameters)                 & 4  & 64  & 14.54 & 20.31 & 0.9885 & 1.16\% \\
+\textbf{Phase 5 final (tuned hyperparameters)}            & 4  & 256 & \textbf{14.17} & \textbf{19.73} & \textbf{0.9892} & \textbf{1.13\%} \\
+\bottomrule
+\end{tabular}
+\caption{Baseline, after XAI-based feature selection, and after HPO; BiGRU, 72\,h, test partition.}
+\end{table}
+
+\noindent
+Each stage improves on the previous one: feature selection reduces RMSE by 3.3\%
+(20.99 $\rightarrow$ 20.31\,MW) and HPO by a further 2.8\% (20.31 $\rightarrow$ 19.73\,MW), 6.0\% in
+total. These gains are small and come from single-seed runs; see Section~\ref{sec:limitations}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{phase5_actual_vs_predicted.png}
+\caption{Final model: actual and predicted demand, first 14 days of test predictions (from
+2019-02-21 05:00).}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{phase5_error_over_time.png}
+\caption{Final model: prediction error over the full test period.}
+\end{figure}
+
+
+\section{Limitations}
+\label{sec:limitations}
+
+\begin{enumerate}
+  \item \textbf{The test partition is not fully untouched in Phase 5.} The HPO in Phase 4 never
+        looked at the test set. The earlier selections did: the architecture and window (BiGRU,
+        72\,h) were chosen by test RMSE in Phase 1, $k=4$ was chosen by test RMSE in Phase 3, and
+        the SHAP ranking was computed on test windows. This follows from the protocol, which has no
+        validation set in Phases 1--3, but it means the Phase 5 result is optimistically biased by
+        these selections and is not a fully independent held-out estimate.
+  \item \textbf{Single seed.} Every result uses seed 42, so no variance or confidence interval is
+        available. The differences between $k = 4, \dots, 15$ (20.31--20.99\,MW) and the 6.0\%
+        pipeline gain may be within seed-to-seed variation.
+  \item \textbf{Correlated temperature features.} The three \texttt{T2M} features are likely
+        correlated with one another, so their relative order in the SHAP ranking should be read as
+        ``temperature as a group matters'', not as three independently confirmed ranks.
+  \item \textbf{Fixed epoch budget.} Without a validation set, Phases 1--3 train for a fixed 30
+        epochs and the models overfit mildly (Figure~\ref{fig:p1overfit}); the results reflect that
+        budget rather than a tuned stopping point.
+  \item \textbf{HPO comparison from one run.} Optuna and Random Search were each run once with one
+        seed; the trial at which each found its best is a single observation.
+  \item \textbf{Feature units.} The physical units of the weather variables were not verified
+        against the source documentation, so they are not stated.
+  \item \textbf{COVID-19 period excluded.} The test period ends on 2020-02-29; the results say
+        nothing about performance under the 2020 demand shock.
 \end{enumerate}
 
 
-\section{Prior Experiments (Superseded)}
-\label{sec:ablation}
+\section{Prior Work: Single-Dataset Study (Superseded)}
+\label{sec:prior}
 
-The experiments in this section were run under the previous problem definition (60-step window,
-no forecast-horizon parameter). They are retained because they are the evidence base for two
-decisions carried into the revised setup: applying normalization, and using early stopping instead
-of a fixed epoch count. Their numbers are not comparable to Section~8 except where explicitly
-stated.
+Before the revision of 2026-09-03, the project used the \emph{Power Consumption of Tetouan City}
+dataset (Zone 1 consumption only, 10-minute sampling, 2017) as a univariate series: one hour of
+history (6 samples) to predict the next 10-minute step, with a 70/10/20 chronological split, a
+\texttt{StandardScaler} fitted on the training partition, early stopping on validation loss, and
+persistence, seasonal-naive and moving-average references. On the test partition, persistence
+reached RMSE 0.5500 and the one-layer LSTM (hidden 32) 0.4078; a two-layer LSTM (hidden 64) reached
+0.3616. That code (\texttt{lstm\_forecast.py}, \texttt{lstm\_ablation.py}) remains in the repository
+root. Two practices from that work carry into this study: the persistence reference reported next to
+every result, and the explicit check of window boundaries.
 
-\subsection{Scaling Ablation}
 
-Two runs shared seed, architecture, optimizer, epoch budget and stopping policy, and differed only
-in whether standardization was applied.
+\section{Outputs and Reproduction}
+\label{sec:outputs}
 
 \begin{table}[H]
 \centering
-\begin{tabular}{lccccc}
+\small
+\begin{tabular}{lp{0.40\textwidth}p{0.45\textwidth}}
 \toprule
-\textbf{Model} & \textbf{MSE} & \textbf{RMSE} & \textbf{MAE} & \textbf{MAPE} & \textbf{R2} \\
+\textbf{Phase} & \textbf{Script} & \textbf{Results} \\
 \midrule
-Persistence baseline   & 0.3032 & 0.5507 & 0.3697 & 1.27\% & 0.9920 \\
-Run A --- no scaling   & 0.1820 & 0.4266 & 0.3278 & 1.18\% & 0.9952 \\
-Run B --- standardized & 0.1638 & 0.4047 & 0.2942 & 1.04\% & 0.9957 \\
+0 & \texttt{notebooks/01--08\_*.ipynb}, \texttt{notebooks/common.py} & \texttt{data/processed/*.csv} \\
+1 & \texttt{phase1\_baseline\_models.py}, \texttt{phase1\_plots.py} & \texttt{phase1\_baseline\_results.csv} \\
+2 & \texttt{phase2\_shap.py} & \texttt{phase2\_shap\_feature\_importance.csv} \\
+3 & \texttt{phase3\_topk.py}, \texttt{phase3\_plots.py} & \texttt{phase3\_topk\_results.csv} \\
+4 & \texttt{phase4\_hpo.py}, \texttt{phase4\_plots.py} & \texttt{phase4\_hpo\_results.csv} \\
+5 & \texttt{phase5\_final\_eval.py} & \texttt{phase5\_final\_results.csv}, \texttt{phase5\_pipeline\_summary.csv} \\
 \bottomrule
 \end{tabular}
-\caption{Test metrics under the previous 60-step configuration.}
+\caption{Scripts and result files, relative to \texttt{multivariate-forecasting/}. Results are
+under \texttt{results/} and figures under \texttt{plots/}.}
 \end{table}
 
-\begin{figure}[H]
-\centering
-\includegraphics[width=\textwidth]{ablation_val_rmse.png}
-\caption{Validation RMSE per epoch for both ablation runs against the persistence baseline,
-previous configuration.}
-\label{fig:ablation}
-\end{figure}
-
-\subsection{Conclusions Carried Forward}
-
-\begin{itemize}
-  \item \textbf{The main effect of scaling is convergence speed, not final quality.} Run B reached
-        a validation RMSE of 0.4139 at epoch 2, a level Run A only reached at epoch 12. After both
-        were trained to convergence the remaining gap in test RMSE was 5.1\%. An earlier version of
-        that experiment used a fixed 10-epoch budget and reported a much larger gap (0.5318 against
-        0.4318); that difference was an artefact of stopping before the unscaled run had converged.
-        Normalization is applied unconditionally in the revised setup, so this is no longer an
-        experimental variable.
-
-  \item \textbf{Why the unscaled run converged slowly.} The network is initialised near zero while
-        the targets are centred near 33, and Adam bounds each parameter step at approximately the
-        learning rate, so the first epochs are spent translating the output to the correct mean
-        rather than learning temporal structure. Standardization removes this offset.
-
-  \item \textbf{A fixed epoch count is not a safe training policy here.} With a 10-epoch budget the
-        validation loss never diverged from the training loss and no overfitting was observable.
-        With a 50-epoch budget the validation loss reached its minimum at epoch 38 in Run A and
-        epoch 24 in Run B and then rose while the training loss continued to fall. The effect was
-        mild --- Run A validation loss rose from 0.1123 to 0.1157 between epochs 38 and 46 --- but
-        it is the reason early stopping is used throughout.
-\end{itemize}
+\noindent
+The scripts are run in phase order from \texttt{multivariate-forecasting/}. Phase 1 can be rerun
+for a subset with \texttt{--models} and \texttt{--windows}; results are upserted into the CSV by
+(window, model). Model checkpoints are written to \texttt{results/checkpoints/}; they are not
+tracked in git and are regenerated by rerunning the scripts.
 
 
-\section{Outputs}
-
-\begin{itemize}
-  \item Revised experiment: \texttt{lstm\_forecast.py}. Reference models and both architectures are
-        run from this single script.
-  \item Figures saved at \texttt{dpi = 300} under \texttt{plots/}:
-        \texttt{revised\_loss\_curves.png},
-        \texttt{revised\_test\_actual\_vs\_predicted.png},
-        \texttt{revised\_test\_week\_zoom.png},
-        \texttt{revised\_test\_errors.png},
-        \texttt{revised\_test\_scatter.png}.
-  \item Metrics, hyperparameters and per-epoch history written to
-        \texttt{hyperparameter\_logs.json} under the experiment names
-        \texttt{reference\_persistence}, \texttt{reference\_seasonal\_naive},
-        \texttt{reference\_moving\_average}, \texttt{lstm\_h32\_l1} and \texttt{lstm\_h64\_l2}.
-  \item Models saved to \texttt{model/lstm\_h32\_l1.pth} and \texttt{model/lstm\_h64\_l2.pth}.
-  \item Superseded ablation: \texttt{lstm\_ablation.py}, logged under
-        \texttt{persistence\_baseline}, \texttt{lstm\_v4\_noscale\_earlystop} and
-        \texttt{lstm\_v5\_scaled\_earlystop}.
-\end{itemize}
-
-
-\section{Planned Work}
+\section*{References}
 
 \begin{enumerate}
-  \item \textbf{Architecture comparison} --- GRU, BiGRU, attention, TCN --- under the protocol
-        fixed in this report: same split, same scaler, same seed, same stopping rule, and the
-        reference models reported alongside every result.
-  \item \textbf{Longer horizons.} At \texttt{FORECAST\_HORIZON} $=1$ the persistence reference is
-        already at $R^2 = 0.9920$, so all architectures will be compressed into a narrow band and
-        the differences between them may not be measurable. Evaluating at 1 hour, 6 hours and 24
-        hours ahead would open the margin in which architectural differences can be observed, and
-        would make the seasonal reference meaningful.
-  \item \textbf{Multivariate input} --- temperature, humidity, wind speed, general diffuse flows,
-        diffuse flows, and Zones 2--3.
-  \item \textbf{XAI-based feature selection} (SHAP, Integrated Gradients, permutation importance),
-        which requires the multivariate input above and is therefore a subsequent step rather than
-        a parallel one.
-  \item \textbf{Autoregressive multi-step forecasting}, in which the model consumes its own
-        predictions. This is a genuinely different experiment from the present one and has not been
-        attempted.
+  \item E. Aguilar Madrid, ``Short-term electricity load forecasting (Panama case study),'' Mendeley
+        Data, V1, 2021, doi: 10.17632/byx7sztj59.1.
+  \item J. Bergstra and Y. Bengio, ``Random search for hyper-parameter optimization,''
+        \emph{Journal of Machine Learning Research}, vol.~13, pp.~281--305, 2012.
+  \item A. Salam and A. E. Hibaoui, ``Comparison of Machine Learning Algorithms for the Power
+        Consumption Prediction: --- Case Study of Tetouan city ---,'' \emph{2018 6th International
+        Renewable and Sustainable Energy Conference (IRSEC)}, 2018, doi: 10.1109/IRSEC.2018.8703007.
 \end{enumerate}
-
-
-\section{Open Questions}
-
-\subsection{Resolved by This Revision}
-
-\begin{itemize}
-  \item \textbf{Problem definition.} Fixed as one-hour history to one 10-minute step ahead, with
-        the window length and horizon as explicit named parameters.
-  \item \textbf{The \texttt{\# 60 stride} comment.} Corrected; the stride was always 1.
-  \item \textbf{Normalization.} \texttt{StandardScaler} fitted on the training partition only,
-        with metrics computed after inverse transformation.
-  \item \textbf{Reference models.} Three added, and reported alongside every result.
-  \item \textbf{Model size.} Reduced to hidden 32, one layer; the larger configuration is reported
-        with validation evidence rather than assumed.
-  \item \textbf{Dead code.} \texttt{self.tanh}, \texttt{self.relu} and \texttt{self.input\_size}
-        removed.
-  \item \textbf{Figures.} Five figures with real date-time axes.
-  \item \textbf{Unit labelling.} No physical unit is claimed; axes read ``Consumption''.
-  \item \textbf{Validation split, early stopping, per-epoch validation loss.} In place since the
-        previous report and retained.
-\end{itemize}
-
-\subsection{Still Open}
-
-\begin{itemize}
-  \item \textbf{The unit of the consumption column} is still undocumented and should be confirmed
-        against the dataset description.
-  \item \textbf{The \texttt{datetime} column in \texttt{data\_processed.csv} is synthetic} and
-        should be regenerated correctly in the preprocessing stage; the reconstruction currently
-        lives in \texttt{lstm\_forecast.py}.
-  \item \textbf{The larger model did not converge} within the 50-epoch budget, so the capacity
-        comparison is a lower bound rather than a settled result.
-  \item \textbf{Single feature.} Only Zone 1 consumption is used.
-  \item \textbf{Single seed.} All runs use seed 42. Repeating each configuration over several seeds
-        would separate real differences from initialisation noise; this matters most once
-        architectures with small expected differences are compared.
-  \item \textbf{Direction of the validation--test gap.} The model degrades from validation to test
-        while persistence improves, which has not yet been explained.
-  \item \textbf{Attention variants} to be used in the comparison have not been chosen.
-\end{itemize}
-
-
-\section{Discussion Notes}
-
-This section records the questions raised during the analysis and the conclusions reached.
-
-\subsection*{Q1. Are all consumption values stored in 4 bytes?}
-
-No. Both \texttt{data/processed\_powerconsumption.parquet} and \texttt{data/data\_processed.csv}
-store \texttt{consumption} as \texttt{float64}, that is 8 bytes per value. The conversion to
-\texttt{float32} happens only when the tensor is created for training. The \texttt{datetime}
-column is stored as a string rather than a datetime type, so it is re-parsed on every read.
-
-\subsection*{Q2. Is it reasonable to lower the learning rate because the unscaled values are large?}
-
-No, and the reasoning does not apply to this optimizer. Adam's update is
-$\Delta\theta = \eta \cdot \hat{m} / (\sqrt{\hat{v}} + \epsilon)$. Multiplying all gradients by a
-constant scales $\hat{m}$ and $\sqrt{\hat{v}}$ equally, so the step size is unchanged; Adam is
-invariant to the global gradient scale. The argument would be correct for plain SGD, where
-$\Delta\theta = \eta \cdot g$ scales directly with the gradient magnitude.
-
-The actual problem is the distance the output must travel: the network output starts near zero and
-the targets are centred near 33, while Adam bounds each parameter step at approximately
-$\eta = 10^{-3}$. Lowering the learning rate shortens each step and therefore makes the problem
-worse. Standardization is the correct remedy, and it is now applied unconditionally.
-
-\subsection*{Q3. Does the model appear to have memorised the data?}
-
-Not in the classical sense. The visually near-perfect overlap in Figure~\ref{fig:week} is largely a
-property of the task: a persistence predictor produces a similar-looking curve. A mild overfitting
-onset does exist and is visible in Figure~\ref{fig:loss} for the small model after epoch 12, which
-is what early stopping handles.
-
-\subsection*{Q4. How can the effect of each individual change be isolated?}
-
-By single-variable ablation with a fixed seed: only one independent variable changes between two
-runs while architecture, seed, optimizer, epoch budget and stopping policy remain identical. This
-is how the scaling question was settled, and how the capacity comparison in
-Section~\ref{sec:architecture} is constructed.
-
-\subsection*{Q5. Can MAPE exceed 100\%?}
-
-Yes. MAPE is $\frac{100}{n}\sum |(y_i - \hat{y}_i)/y_i|$, and each term is the error relative to a
-reference value, not a part-of-a-whole ratio. If the true value is 30 and the prediction is 96, the
-term is $66/30 = 2.2$, i.e.\ 220\%. MAPE is bounded below by 0 and unbounded above. The values
-around 1\% observed here are small because the mean consumption is roughly 33 while the mean
-absolute error is roughly 0.28.
-
-\subsection*{Q6. Why is MAPE expressed as a percentage rather than a raw ratio?}
-
-The factor of 100 is a presentation convention and carries no information; 0.0099 and 0.99\% are
-the same quantity. The convention matters in practice because libraries disagree:
-\texttt{sklearn.metrics.mean\_absolute\_percentage\_error} returns the fraction, not the
-percentage. The implementation here multiplies by 100 and therefore reports percentages.
-
-\subsection*{Q7. Does the validation set consist of training data?}
-
-No; the partitions are disjoint. The validation partition was carved out of the block previously
-assigned to training, but once separated it is excluded from all gradient updates. Its exact index
-range and timestamps are given in Section~\ref{sec:split}.
-
-\subsection*{Q8. What exactly distinguishes the validation set from the test set?}
-
-Both are held out from gradient updates, so that is not the distinction. The distinction is whether
-a decision was made using the set. A held-out set gives an unbiased estimate of generalisation
-error only if nothing was selected using it. Weights are chosen by minimising the training loss, so
-the training loss is biased with respect to the weights. The stopping epoch is chosen by minimising
-the validation loss, so the validation loss is biased with respect to that choice. The test set is
-used for no selection and therefore remains unbiased. Operationally: the validation set may be
-inspected and acted upon freely, the test set is inspected once and never acted upon.
-
-\subsection*{Q9. Where does XAI fit into feature selection?}
-
-XAI methods such as SHAP, Integrated Gradients or permutation importance attribute a prediction to
-individual input features. The current model has a single input feature, so there is no feature set
-to attribute over and no selection decision to support. XAI becomes applicable once the input is
-extended to the remaining variables, which is therefore a prerequisite step rather than a parallel
-one.
 
 \end{document}

@@ -22,7 +22,7 @@ Each trial trains for HPO_EPOCHS (well under the 30-epoch Phase 1-3
 budget) since the goal here is *relative* ranking of configs, not a
 finished model -- Phase 5 retrains the winning config for the full
 budget on the full original train partition, then evaluates once on the
-untouched test set.
+test set, which no HPO decision has seen.
 """
 import time
 
